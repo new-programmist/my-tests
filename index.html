@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>File Index</title>
+<style>
+body {
+  font-family: sans-serif;
+  max-width: 980px;
+  margin: 30px auto;
+  padding: 0 16px;
+  color: #222;
+}
+h1 { font-size: 24px; }
+input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  margin: 15px 0;
+  font-size: 16px;
+}
+ul { list-style: none; padding: 0; }
+li {
+  padding: 12px 8px;
+  border-bottom: 1px solid #ddd;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+a {
+  color: #0969da;
+  text-decoration: none;
+}
+a:hover { text-decoration: underline; }
+.main-link {
+  font-weight: 600;
+}
+.filename {
+  color: #999;
+  font-size: 12px;
+}
+.file-link {
+  margin-left: auto;
+  color: #777;
+  font-size: 12px;
+}
+#status { color: #666; margin: 10px 0; }
+</style>
+</head>
+<body>
+<p>
+<a href="https://github.com/new-programmist/my-tests"
+target="_blank">GitHub Repository</a>
+</p>
+
+<input
+  type="search"
+  id="filter"
+  placeholder="Search files..."
+>
+
+<div id="status">Loading...</div>
+<ul id="files"></ul>
+
+<script>
+const OWNER = "new-programmist";
+const REPO = "my-tests";
+const BRANCH = "main";
+
+const list = document.getElementById("files");
+const status = document.getElementById("status");
+const filter = document.getElementById("filter");
+
+let allFiles = [];
+
+function encodePath(path) {
+  return path.split("/")
+    .map(encodeURIComponent)
+    .join("/");
+}
+
+async function getLabel(file) {
+  const name = file.path.split("/").pop();
+
+  if (!/\.html?$/i.test(name)) {
+    return name.toLowerCase();
+  }
+
+  const isIndex = /^index\.html?$/i.test(name);
+
+  try {
+    const url =
+      `https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}/${encodePath(file.path)}`;
+
+    const response = await fetch(url);
+
+    if (!response.ok) throw new Error("Fetch failed");
+
+    const html = await response.text();
+
+    const doc = new DOMParser()
+      .parseFromString(html, "text/html");
+
+    const title = doc.querySelector("title")
+      ?.textContent.trim();
+
+    if (title) return title.toLowerCase();
+
+  } catch (e) {
+    console.warn(file.path, e);
+  }
+
+  if (isIndex) {
+    const directory = file.path.includes("/")
+      ? file.path.substring(0, file.path.lastIndexOf("/"))
+      : "";
+
+    return directory
+      ? directory.split("/").pop().toLowerCase()
+      : "index";
+  }
+
+  return name.replace(/\.html?$/i, "").toLowerCase();
+}
+
+function render() {
+  const keyword = filter.value.toLowerCase();
+
+  const filtered = allFiles.filter(file =>
+    file.label.includes(keyword) ||
+    file.path.toLowerCase().includes(keyword)
+  );
+
+  list.replaceChildren();
+
+  filtered.forEach(file => {
+    const li = document.createElement("li");
+
+    // メインリンク
+    const main = document.createElement("a");
+    main.className = "main-link";
+
+    main.href =
+      `https://${OWNER}.github.io/${REPO}/${encodePath(file.path)}`;
+
+    main.target = "_blank";
+    main.rel = "noopener";
+    main.textContent = file.label;
+
+    // 元のファイル名
+    const filename = document.createElement("span");
+    filename.className = "filename";
+    filename.textContent =
+      file.path;
+
+    // Fileリンク
+    const fileLink = document.createElement("a");
+    fileLink.className = "file-link";
+    fileLink.textContent = "File";
+
+    fileLink.href =
+      `https://github.com/${OWNER}/${REPO}/blob/${BRANCH}/${encodePath(file.path)}`;
+
+    fileLink.target = "_blank";
+    fileLink.rel = "noopener";
+
+    li.append(main, filename, fileLink);
+    list.appendChild(li);
+  });
+
+  status.textContent =
+    `${filtered.length} / ${allFiles.length} files`;
+}
+
+async function loadFiles() {
+  try {
+    const url =
+      `https://api.github.com/repos/${OWNER}/${REPO}/git/trees/${BRANCH}?recursive=1`;
+
+    const response = await fetch(url);
+
+    if (!response.ok) {
+      throw new Error("GitHub API Error: " + response.status);
+    }
+
+    const data = await response.json();
+
+    allFiles = data.tree
+      .filter(item => item.type === "blob")
+      .map(item => ({
+        path: item.path,
+        label: ""
+      }));
+
+    status.textContent =
+      `Loading titles... 0 / ${allFiles.length}`;
+
+    let count = 0;
+
+    await Promise.all(allFiles.map(async file => {
+      file.label = await getLabel(file);
+      count++;
+
+      status.textContent =
+        `Loading titles... ${count} / ${allFiles.length}`;
+    }));
+
+    allFiles.sort((a, b) =>
+      a.path.localeCompare(b.path)
+    );
+
+    render();
+
+    if (data.truncated) {
+      status.textContent += " (API result may be incomplete)";
+    }
+
+  } catch (error) {
+    status.textContent =
+      "Error: " + error.message;
+  }
+}
+
+filter.addEventListener("input", render);
+
+loadFiles();
+</script>
+
+</body>
+</html>
