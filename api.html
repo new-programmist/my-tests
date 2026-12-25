@@ -225,22 +225,64 @@ async function requestAPI(UrlPath, options) {
 
 
 // POST API
+// POST / PUT API
 async function postAPI(UrlPath, data) {
 
-    let bytes;
+    // ファイル以外は従来どおりPOST
+    if (!(data instanceof File)) {
 
-    if (data instanceof File) {
+        const bytes = new TextEncoder().encode(data);
 
-        // ファイル本体を読み込む
-        bytes = new Uint8Array(
-            await data.arrayBuffer()
-        );
-
-    } else {
-
-        bytes = new TextEncoder().encode(data);
+        return await sendChunk(UrlPath, bytes, "POST");
     }
 
+    // ファイルを102400バイトごとに分割
+    const chunkSize = 102400;
+    const responses = [];
+
+    for (
+        let offset = 0, index = 0;
+        offset < data.size || (data.size === 0 && index === 0);
+        offset += chunkSize, index++
+    ) {
+
+        const blob = data.slice(
+            offset,
+            offset + chunkSize
+        );
+
+        const bytes = new Uint8Array(
+            await blob.arrayBuffer()
+        );
+
+        // 1回目はPOST、2回目以降はPUT
+        const method = index === 0 ? "POST" : "PUT";
+
+        setStatus(
+            "ファイル送信中... " +
+            (offset + bytes.length) +
+            " / " +
+            data.size +
+            " bytes (" +
+            method +
+            ")"
+        );
+
+        const response = await sendChunk(
+            UrlPath,
+            bytes,
+            method
+        );
+
+        responses.push(response);
+    }
+
+    return responses.join("\n");
+}
+
+
+// チャンク送信
+async function sendChunk(UrlPath, bytes, method) {
 
     // バイナリをBase64に変換
     let binary = "";
@@ -256,12 +298,11 @@ async function postAPI(UrlPath, data) {
 
     const base64 = btoa(binary);
 
-
     // APIへ送信
     const response = await requestAPI(
         UrlPath,
         {
-            method: "POST",
+            method: method,
             headers: {
                 "Content-Type": "application/octet-stream",
                 "Content-Transfer-Encoding": "base64"
@@ -270,13 +311,13 @@ async function postAPI(UrlPath, data) {
         }
     );
 
-    const c = await response.text();
+    const text = await response.text();
 
     return response.headers.get(
         "Content-Transfer-Encoding"
     ) === "base64"
-        ? decodeURIComponent(escape(atob(c)))
-        : c;
+        ? decodeURIComponent(escape(atob(text)))
+        : text;
 }
 
 
