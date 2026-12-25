@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API Controller</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 25px;
+    background: #10131b;
+    color: #fff;
+    font-family: Arial, sans-serif;
+}
+
+.container {
+    max-width: 750px;
+    margin: auto;
+}
+
+h2 {
+    color: #7c9cff;
+}
+
+.panel {
+    background: #1c2230;
+    padding: 20px;
+    border-radius: 12px;
+    margin-bottom: 15px;
+}
+
+label {
+    display: block;
+    margin: 12px 0 7px;
+    color: #b9c5dc;
+}
+
+input, textarea, select {
+    width: 100%;
+    padding: 12px;
+    background: #101622;
+    border: 1px solid #39445b;
+    border-radius: 7px;
+    color: white;
+    outline: none;
+}
+
+textarea {
+    min-height: 130px;
+    resize: vertical;
+}
+
+button {
+    padding: 12px 18px;
+    border: none;
+    border-radius: 7px;
+    cursor: pointer;
+    font-weight: bold;
+    margin: 8px 5px 0 0;
+}
+
+.primary {
+    background: #557cff;
+    color: white;
+}
+
+.secondary {
+    background: #343e52;
+    color: white;
+}
+
+.danger {
+    background: #b94343;
+    color: white;
+}
+
+#result {
+    min-height: 180px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: #0b1019;
+    padding: 15px;
+    border-radius: 8px;
+    font-family: monospace;
+}
+
+.status {
+    color: #a5b5d5;
+    font-size: 13px;
+}
+
+#fileInfo {
+    color: #a5b5d5;
+    font-size: 13px;
+    margin-top: 8px;
+    overflow-wrap: anywhere;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h2>API Controller</h2>
+
+<div class="panel">
+
+<h3>API設定</h3>
+
+<label>API URL Path</label>
+<input id="path" placeholder="/api/example" value="/">
+
+<label>Request Method</label>
+<select id="method">
+    <option value="GET">GET</option>
+    <option value="POST">POST</option>
+</select>
+
+<label>POST Data</label>
+<textarea id="data" placeholder="送信するデータを入力"></textarea>
+
+<label>送信ファイル</label>
+<input type="file" id="file" onchange="updateFileInfo()">
+
+<div id="fileInfo">ファイル未選択</div>
+
+<button class="secondary" onclick="clearFile()">
+    ファイル解除
+</button>
+
+<br>
+
+<button class="primary" onclick="executeAPI()">
+    実行
+</button>
+
+<button class="secondary" onclick="getKey(true)">
+    キー再取得
+</button>
+
+<button class="danger" onclick="clearResult()">
+    クリア
+</button>
+
+</div>
+
+<div class="panel">
+
+<h3>API Status</h3>
+<div class="status" id="status">Ready</div>
+
+</div>
+
+<div class="panel">
+
+<h3>Response</h3>
+
+<div id="result">ここにレスポンスが表示されます。</div>
+
+<button class="secondary" onclick="copyResult()">
+    レスポンスをコピー
+</button>
+
+</div>
+
+</div>
+
+<script>
+
+let twcKey;
+
+
+// API Key取得
+async function getKey(force = false) {
+
+    if (force || !twcKey) {
+
+        setStatus("API Key取得中...");
+
+        const response = await fetch(
+            "https://pastyx.pages.dev/api/paste/twc-key"
+        );
+
+        const json = await response.json();
+
+        if (!response.ok) {
+            throw new Error("API Key取得失敗: " + response.status);
+        }
+
+        twcKey = json.content.trim();
+
+        setStatus("API Key取得成功");
+    }
+
+    return twcKey;
+}
+
+
+// APIリクエスト
+async function requestAPI(UrlPath, options) {
+
+    try {
+
+        return await fetch(
+            await getKey() + UrlPath,
+            options
+        );
+
+    } catch (e) {
+
+        twcKey = null;
+
+        return await fetch(
+            await getKey(true) + UrlPath,
+            options
+        );
+    }
+}
+
+
+// POST API
+async function postAPI(UrlPath, data) {
+
+    let bytes;
+
+    if (data instanceof File) {
+
+        // ファイル本体を読み込む
+        bytes = new Uint8Array(
+            await data.arrayBuffer()
+        );
+
+    } else {
+
+        bytes = new TextEncoder().encode(data);
+    }
+
+
+    // バイナリをBase64に変換
+    let binary = "";
+
+    const chunkSize = 8192;
+
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+
+        binary += String.fromCharCode(
+            ...bytes.subarray(i, i + chunkSize)
+        );
+    }
+
+    const base64 = btoa(binary);
+
+
+    // APIへ送信
+    const response = await requestAPI(
+        UrlPath,
+        {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/octet-stream",
+                "Content-Transfer-Encoding": "base64"
+            },
+            body: base64
+        }
+    );
+
+    const c = await response.text();
+
+    return response.headers.get(
+        "Content-Transfer-Encoding"
+    ) === "base64"
+        ? decodeURIComponent(escape(atob(c)))
+        : c;
+}
+
+
+// GET API
+async function callAPI(UrlPath) {
+
+    const response = await requestAPI(UrlPath);
+
+    const a = await response.text();
+
+    return response.headers.get(
+        "Content-Transfer-Encoding"
+    ) === "base64"
+        ? decodeURIComponent(escape(atob(a)))
+        : a;
+}
+
+
+// ファイル情報表示
+function updateFileInfo() {
+
+    const file = document.getElementById("file").files[0];
+
+    const info = document.getElementById("fileInfo");
+
+    if (!file) {
+        info.textContent = "ファイル未選択";
+        return;
+    }
+
+    const size = file.size < 1024
+        ? file.size + " B"
+        : file.size < 1024 * 1024
+            ? (file.size / 1024).toFixed(2) + " KB"
+            : (file.size / 1024 / 1024).toFixed(2) + " MB";
+
+    info.textContent = file.name + " (" + size + ")";
+}
+
+
+// ファイル解除
+function clearFile() {
+
+    document.getElementById("file").value = "";
+
+    updateFileInfo();
+}
+
+
+// API実行
+async function executeAPI() {
+
+    const path = document.getElementById("path").value;
+
+    const method = document.getElementById("method").value;
+
+    const data = document.getElementById("data").value;
+
+    const file = document.getElementById("file").files[0];
+
+    const result = document.getElementById("result");
+
+    if (!path) {
+        alert("API Pathを入力してください");
+        return;
+    }
+
+    try {
+
+        setStatus("リクエスト送信中...");
+
+        result.textContent = "";
+
+        let response;
+
+        if (method === "GET") {
+
+            response = await callAPI(path);
+
+        } else {
+
+            // ファイルがあればファイル本体だけを送信
+            // なければ従来のテキストデータを送信
+            response = await postAPI(
+                path,
+                file || data
+            );
+        }
+
+        result.textContent = response;
+
+        setStatus("完了");
+
+    } catch (error) {
+
+        result.textContent = error.stack || error.message;
+
+        setStatus("エラー");
+    }
+}
+
+
+// ステータス表示
+function setStatus(text) {
+
+    document.getElementById("status").textContent = text;
+}
+
+
+// 結果クリア
+function clearResult() {
+
+    document.getElementById("result").textContent = "";
+
+    setStatus("Ready");
+}
+
+
+// 結果コピー
+async function copyResult() {
+
+    const text = document.getElementById("result").textContent;
+
+    await navigator.clipboard.writeText(text);
+
+    setStatus("コピーしました");
+}
+
+</script>
+
+</body>
+</html>
