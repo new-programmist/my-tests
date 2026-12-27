@@ -271,8 +271,8 @@ def tick
   bulk = ($settings["humanBulk"] == "max") ? bulk_max("upgrade_human") : $settings["humanBulk"]
   $js.global[:document].getElementById("upgradeHuman")[:value] = "Multiply People Profit by: People^#{($upgrades["humanUpgrade"] ** 0.7 * 0.2).round(3)} (#{$resources["people"] ** ($upgrades["humanUpgrade"] ** 0.7 * 0.2)}) => People^#{(($upgrades["humanUpgrade"] + bulk) ** 0.7 * 0.2).round(3)} (#{$resources["people"] ** (($upgrades["humanUpgrade"] + bulk) ** 0.7 * 0.2)}) $#{price}"
   $js.global[:document].getElementById("bulkPeople")[:value] = "Bulk: #{$settings["humanBulk"]}"
-  buy("human","max")
-  buy("upgrade_human","max")
+  #buy("human","max")
+  #buy("upgrade_human","max")
   recall
 end
 def recall
