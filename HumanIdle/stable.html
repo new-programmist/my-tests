@@ -4,21 +4,6 @@
 <script type="text/ruby">
 require "js"
 $js = JS
-module Kernel
-  # 元のputsをコンソール出力用として別名で保存しておきます
-  alias_method :original_puts, :puts
-
-#  def puts(*args)
-#    #original_puts(*args)
-#
-#    output_string = args.map(&:to_s).join("\n") + "<br>"
-#
-#    $js.global[:document].write(output_string)
-#  end
-#  def p(*args)
-#    puts *args.map{_1.inspect}
-#  end
-end
   </script>
 </head>
 <div id="loading">
@@ -262,20 +247,26 @@ $prev_time = Time.now
 def tick
   $js.global[:document].getElementById("counters")[:innerHTML] = $resources.map{|k,v|k + " = " + v.to_s}.join("<br>")
   $js.global[:document].getElementById("gamespeed")[:innerHTML] = ValueSystem.new(10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)).to_s + "x Game Speed"
+
   profit = $resources["people"]
   profit *= ($resources["people"] ** ($upgrades["humanUpgrade"] ** 0.7 * 0.2))
   profit *= 10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)
   $resources["money"] += profit * (Time.now - $prev_time)
   $prev_time = Time.now
+
   price = price("human",$settings["humanBulk"])
   bulk = ($settings["humanBulk"] == "max") ? bulk_max("human") : $settings["humanBulk"]
   $js.global[:document].getElementById("buyHuman")[:value] = "Buy Human#{(bulk > 1) ? " x#{bulk}" : ""} $#{price}"
+
   price = price("upgrade_human",$settings["humanBulk"])
   bulk = ($settings["humanBulk"] == "max") ? bulk_max("upgrade_human") : $settings["humanBulk"]
   $js.global[:document].getElementById("upgradeHuman")[:value] = "Multiply People Profit by: People^#{($upgrades["humanUpgrade"] ** 0.7 * 0.2).round(3)} (#{$resources["people"] ** ($upgrades["humanUpgrade"] ** 0.7 * 0.2)}) => People^#{(($upgrades["humanUpgrade"] + bulk) ** 0.7 * 0.2).round(3)} (#{$resources["people"] ** (($upgrades["humanUpgrade"] + bulk) ** 0.7 * 0.2)}) $#{price}"
+
   $js.global[:document].getElementById("bulkPeople")[:value] = "Bulk: #{$settings["humanBulk"]}"
+
   #buy("human","max")
   #buy("upgrade_human","max")
+
   recall
 end
 def recall
