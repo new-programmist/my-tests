@@ -1,0 +1,285 @@
+<html>
+<head>
+  <script src="https://cdn.jsdelivr.net/npm/@ruby/3.4-wasm-wasi@2.7.1/dist/browser.script.iife.js"></script>
+<script type="text/ruby">
+require "js"
+$js = JS
+module Kernel
+  # 元のputsをコンソール出力用として別名で保存しておきます
+  alias_method :original_puts, :puts
+
+#  def puts(*args)
+#    #original_puts(*args)
+#
+#    output_string = args.map(&:to_s).join("\n") + "<br>"
+#
+#    $js.global[:document].write(output_string)
+#  end
+#  def p(*args)
+#    puts *args.map{_1.inspect}
+#  end
+end
+  </script>
+</head>
+<div id="loading">
+<div style="position:fixed;inset:0;display:grid;place-items:center;background:#fff"><div style="width:40px;height:40px;border:4px solid #ddd;border-top-color:#3498db;border-radius:50%;animation:spin .8s linear infinite"></div></div>
+<style>@keyframes spin{to{transform:rotate(360deg)}}</style>
+</div>
+
+
+
+<div id="all">
+<input type=button value="Buy Human $10.0" id="buyHuman"><br>
+<input type=button value="Multiply People Profit by: Money^0 => Money^0.1 $500.0" id="upgradeHuman"><br>
+<input type=button value="Bulk: 1" id="bulkPeople"><br>
+<input type=range value=0 id="timeSpeed" hidden>
+<div id="gamespeed" hidden></div>
+<div id="counters"></div>
+</div>
+
+<body>
+<script type="text/ruby">
+#"
+
+class ValueSystem
+  attr_accessor :log, :inverted
+
+  def initialize(v, pow = 0)
+    if v.is_a?(ValueSystem)
+      @inverted = v.sign
+      @log = v.log + pow
+    else
+      @inverted = v < 0 ? -1 : (v > 0 ? 1 : 0)
+      @log = v == 0 ? -Float::INFINITY : Math.log10(v.abs) + pow
+    end
+  end
+
+  def sign
+    @inverted
+  end
+
+  def **(v)
+    exponent = v.to_f
+    return ValueSystem.new(1) if zero? && exponent > 0
+
+    result = @log * exponent
+    sign = (@inverted < 0 && exponent % 2 != 0) ? -1 : 1
+
+    result_value = ValueSystem.new(1, result)
+    result_value.instance_variable_set(:@inverted, sign)
+    result_value
+  end
+
+  def *(v)
+    v = ValueSystem.new(v) unless v.is_a?(ValueSystem)
+
+    return ValueSystem.new(0) if zero? || v.zero?
+
+    result = ValueSystem.new(1, @log + v.log)
+    result.instance_variable_set(:@inverted, @inverted * v.sign)
+    result
+  end
+
+  def /(v)
+    v = ValueSystem.new(v) unless v.is_a?(ValueSystem)
+
+    raise ZeroDivisionError if v.zero?
+    return ValueSystem.new(0) if zero?
+
+    result = ValueSystem.new(1, @log - v.log)
+    result.instance_variable_set(:@inverted, @inverted * v.sign)
+    result
+  end
+
+  def +(v)
+    v = ValueSystem.new(v) unless v.is_a?(ValueSystem)
+
+    return v if zero?
+    return self if v.zero?
+
+    if @inverted == v.sign
+      a, b = @log >= v.log ? [self, v] : [v, self]
+      result_log = a.log + Math.log10(1 + 10.0 ** (b.log - a.log))
+      result = ValueSystem.new(1, result_log)
+      result.instance_variable_set(:@inverted, @inverted)
+      result
+    else
+      return ValueSystem.new(0) if @log == v.log
+
+      a, b = @log >= v.log ? [self, v] : [v, self]
+      result_log = a.log + Math.log10(1 - 10.0 ** (b.log - a.log))
+      result = ValueSystem.new(1, result_log)
+      result.instance_variable_set(:@inverted, a.sign)
+      result
+    end
+  end
+
+  def -(v)
+    v = ValueSystem.new(v) unless v.is_a?(ValueSystem)
+    self + (-v)
+  end
+
+  def -@
+    result = ValueSystem.new(1, @log)
+    result.instance_variable_set(:@inverted, -@inverted)
+    result
+  end
+
+  def ==(v)
+    v = ValueSystem.new(v) unless v.is_a?(ValueSystem)
+    @inverted == v.sign && (@inverted == 0 || @log == v.log)
+  end
+
+  def >(v)
+    v = ValueSystem.new(v) unless v.is_a?(ValueSystem)
+
+    return @inverted > v.sign if @inverted != v.sign
+    return false if @inverted == 0
+
+    @inverted > 0 ? @log > v.log : @log < v.log
+  end
+
+  def <(v)
+    v = ValueSystem.new(v) unless v.is_a?(ValueSystem)
+    v > self
+  end
+
+  def >=(v)
+    self > v || self == v
+  end
+
+  def <=(v)
+    self < v || self == v
+  end
+
+  def zero?
+    @inverted == 0
+  end
+
+  def to_f
+    return 0.0 if zero?
+    @inverted * (10.0 ** @log)
+  end
+
+  def to_s(type = "float")
+    return "0" if zero?
+
+    value = if @log < 3
+      n = 10.0 ** @log
+      type == "int" ? n.to_i.to_s : n.round(2).to_s
+    elsif @log < 6
+      n = 10.0 ** @log
+      (n / 1000).to_i.to_s + "," + (n % 1000).to_i.to_s.rjust(3, "0")
+    elsif @log < 10000
+      "#{(10.0 ** (@log % 1)).round(2)}e#{ValueSystem.new(@log.floor).to_s("int")}"
+    else
+      "e#{ValueSystem.new(@log.floor).to_s("int")}"
+    end
+
+    @inverted < 0 ? "-#{value}" : value
+  end
+
+  def inspect
+    to_s
+  end
+end
+
+def log10(v)
+  v.is_a?(ValueSystem) ? v.log : Math.log10(v.abs)
+end
+
+
+$resources = {"people" => ValueSystem.new(1), "money" => ValueSystem.new(0)}
+$settings = {"humanBulk" => 1}
+$upgrades = {"humanUpgrade" => 0}
+$js.global[:document].getElementById("bulkPeople").addEventListener("click", ->(e){
+  case $settings["humanBulk"]
+  when 1
+    $settings["humanBulk"] = 5
+  when 5
+    $settings["humanBulk"] = 10
+  when 10
+    $settings["humanBulk"] = 25
+  when 25
+    $settings["humanBulk"] = 100
+  when 100
+    $settings["humanBulk"] = "max"
+  when "max"
+    $settings["humanBulk"] = 1
+  end
+})
+#"
+$js.global[:document].getElementById("buyHuman").addEventListener("click", ->(e){buy("human",$settings["humanBulk"])})
+$js.global[:document].getElementById("upgradeHuman").addEventListener("click", ->(e){buy("upgrade_human",$settings["humanBulk"])})
+
+def price(value, bulk=1)
+  if bulk == "max"
+    return price(value, bulk_max(value))
+  end
+  case value
+  when "human"
+    return (ValueSystem.new(1.2) ** bulk - 1) * ValueSystem.new(10 * 6) * ValueSystem.new(1.2) ** ($resources["people"] - 2)
+  when "upgrade_human"
+    return (ValueSystem.new(2) ** bulk - 1) * ValueSystem.new(300 * 2) * ValueSystem.new(2) ** ($upgrades["humanUpgrade"] - 1)
+  end
+end
+def bulk_max(value)
+  case value
+  when "human"
+      [
+        (log10($resources["money"] / (ValueSystem.new(10 * 6) * ValueSystem.new(1.2) ** ($resources["people"] - 2)) + 1) /
+          log10(ValueSystem.new(1.2))).floor,
+        1
+      ].max
+  when "upgrade_human"
+      [
+        (log10($resources["money"] / (ValueSystem.new(300 * 2) * ValueSystem.new(2) ** ($upgrades["humanUpgrade"] - 1)) + 1) /
+          log10(ValueSystem.new(2))).floor,
+        1
+      ].max
+  end
+end
+def buy(value, bulk=1)
+  if bulk == "max"
+    return buy(value, bulk_max(value))
+  end
+  case value
+  when "human"
+    price = price(value,bulk)
+    if $resources["money"] > price
+      $resources["money"] -= price
+      $resources["people"] += bulk
+    end
+  when "upgrade_human"
+    price = price(value,bulk)
+    if $resources["money"] > price
+      $resources["money"] -= price
+      $upgrades["humanUpgrade"] += bulk
+    end
+  end
+end
+def tick
+  $js.global[:document].getElementById("counters")[:innerHTML] = $resources.map{|k,v|k + " = " + v.to_s}.join("<br>")
+  $js.global[:document].getElementById("gamespeed")[:innerHTML] = ValueSystem.new(10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)).to_s + "x Game Speed"
+  profit = $resources["people"] / 60.0
+  profit *= ($resources["people"] ** ($upgrades["humanUpgrade"] ** 0.7 * 0.2))
+  profit *= 10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)
+  $resources["money"] += profit
+  price = price("human",$settings["humanBulk"])
+  $js.global[:document].getElementById("buyHuman")[:value] = "Buy Human $#{price}"
+  price = price("upgrade_human",$settings["humanBulk"])
+  bulk = ($settings["humanBulk"] == "max") ? bulk_max("upgrade_human") : $settings["humanBulk"]
+  $js.global[:document].getElementById("upgradeHuman")[:value] = "Multiply People Profit by: People^#{($upgrades["humanUpgrade"] ** 0.7 * 0.2).round(3)} (#{$resources["people"] ** ($upgrades["humanUpgrade"] ** 0.7 * 0.2)}) => People^#{(($upgrades["humanUpgrade"] + bulk) ** 0.7 * 0.2).round(3)} (#{$resources["people"] ** (($upgrades["humanUpgrade"] + bulk) ** 0.7 * 0.2)}) $#{price}"
+  $js.global[:document].getElementById("bulkPeople")[:value] = "Bulk: #{$settings["humanBulk"]}"
+  buy("human","max")
+  buy("upgrade_human","max")
+  recall
+end
+def recall
+  $js.global.setTimeout(->{tick}, 16)
+end
+tick
+$js.global[:document].getElementById("loading")[:hidden] = true
+</script>
+</body>
+</html>
