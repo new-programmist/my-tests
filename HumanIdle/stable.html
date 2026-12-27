@@ -258,13 +258,15 @@ def buy(value, bulk=1)
     end
   end
 end
+$prev_time = Time.now
 def tick
   $js.global[:document].getElementById("counters")[:innerHTML] = $resources.map{|k,v|k + " = " + v.to_s}.join("<br>")
   $js.global[:document].getElementById("gamespeed")[:innerHTML] = ValueSystem.new(10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)).to_s + "x Game Speed"
-  profit = $resources["people"] / 60.0
+  profit = $resources["people"]
   profit *= ($resources["people"] ** ($upgrades["humanUpgrade"] ** 0.7 * 0.2))
   profit *= 10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)
-  $resources["money"] += profit
+  $resources["money"] += profit * (Time.now - $prev_time)
+  $prev_time = Time.now
   price = price("human",$settings["humanBulk"])
   $js.global[:document].getElementById("buyHuman")[:value] = "Buy Human $#{price}"
   price = price("upgrade_human",$settings["humanBulk"])
