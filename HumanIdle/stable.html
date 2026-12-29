@@ -5,6 +5,7 @@
 require "js"
 $js = JS
   </script>
+<script>function reset() {localStorage.removeItem("save"); window.location.reload()}</script>
 </head>
 <div id="loading">
 <div style="position:fixed;inset:0;display:grid;place-items:center;background:#fff"><div style="width:40px;height:40px;border:4px solid #ddd;border-top-color:#3498db;border-radius:50%;animation:spin .8s linear infinite"></div></div>
@@ -16,7 +17,7 @@ $js = JS
 <div id="all">
 <div id="Human">
 <input type=button value="" id="buyHuman">
-<input type=button value="" id="ascendHuman"><br>
+<input type=button value="" id="sacrificeHuman"><br>
 <input type=button value="" id="upgradeHuman"><br>
 <input type=button value="Bulk: 1" id="bulkPeople"><br>
 </div>
@@ -35,7 +36,7 @@ $js = JS
 <input type="checkbox" id="autoBuyAll" />
 </div>
 <br><br><br><br>
-<div id="Formulas" hidden>
+<div id="Formulas">
 n ^^ m = 10 ^ (log10(n) ^ m)<br>
 LogPow_softcap(n, start_value, m) = n if n &lt; start_value<br>
 LogPow_softcap(n, start_value, m) = 10 ^ ((log10(n) - log10(start_value) + 1) ^ m + log10(start_value) - 1) if n &gt;= start_value<br>
@@ -44,6 +45,11 @@ Total Profit is LogPow_softcapped: logpow_softcap(Total Profit, 2 ^ 1024, 0.9)<b
 IP on Infinity is calculated by: ((Money / 2 ^ 1024) ^ (1 / 308))<br>
 IP is LogPow_softcapped: logpow_softcap(Total Profit, 2 ^ 1024, 0.9)<br>
 </div>
+
+<br><br><br>
+<input type=button value="Save Data" id="Save">
+<br><br>
+<input type=button value="Reset Save Data and Reload" id="Reset" onclick="reset()">
 
 <body>
 <script type="text/ruby">
@@ -115,7 +121,11 @@ class ValueSystem
       return ValueSystem.new(0) if @log == v.log
 
       a, b = @log >= v.log ? [self, v] : [v, self]
-      result_log = a.log + Math.log10(1 - 10.0 ** (b.log - a.log))
+      if a == b
+        result_log = a.log - 1 / Float::EPSILON
+      else
+        result_log = a.log + Math.log10(1 - 10.0 ** (b.log - a.log))
+      end
       result = ValueSystem.new(1, result_log)
       result.instance_variable_set(:@inverted, a.sign)
       result
@@ -127,7 +137,6 @@ class ValueSystem
   end
   
   def logpow_softcap(start_log, v)
-    p [@log, start_log] if @log > start_log
     if @log > start_log
       ValueSystem.new(@inverted, start_log - 1 + (@log - start_log + 1) ** v.to_f)
     else
@@ -141,9 +150,7 @@ class ValueSystem
   end
 
   def -@
-    result = ValueSystem.new(1, @log)
-    result.instance_variable_set(:@inverted, -@inverted)
-    result
+    ValueSystem.new(-@inverted, @log)
   end
 
   def ==(v)
@@ -210,6 +217,22 @@ class ValueSystem
   def inspect
     to_s
   end
+  
+  def to_json(a = nil)
+    ["V", @log, @inverted].to_json(a)
+  end
+end
+class TimeRecorder
+  def initialize
+    @time = Time.now
+  end
+  def record(name)
+    p "#{name} #{Time.now - @time}"
+    self
+  end
+  def reset
+    @time = Time.now
+  end
 end
 
 def log10(v)
@@ -218,17 +241,48 @@ end
 
 
 $resources = {"people" => ValueSystem.new(1), "money" => ValueSystem.new(0), "Total people" => ValueSystem.new(1), "Playtime" => ValueSystem.new(0)}
-$settings = {"humanBulk" => 1, "breakInfinity" => false, "unlocked" => {"Infinity" => false}, "autoBuy" => {"human" => false, "ascend_human" => false, "upgrade_human" => false}}
-$upgrades = {"humanUpgrade" => 0, "buyPeople" => 0, "ascendHuman" => 0}
+$settings = {"humanBulk" => 1, "breakInfinity" => false, "unlocked" => {"Infinity" => false}, "autoBuy" => {"human" => false, "sacrifice_human" => false, "upgrade_human" => false}}
+$upgrades = {"humanUpgrade" => 0, "buyPeople" => 0, "sacrificeHuman" => 0}
+class Hash
+  def convert_values
+    self.each do |k, v|
+      if v.class == Array && v[0] == "V"
+        self[k] = ValueSystem.new(v[2], v[1])
+      elsif v.class == Array || v.class == Hash
+        v.convert_values
+      end
+    end
+    self
+  end
+end
+class Array
+  def convert_values
+    self.each_with_index do |v, k|
+      if v.class == Array && v[0] == "V"
+        self[k] = ValueSystem.new(v[2], v[1])
+      elsif v.class == Array || v.class == Hash
+        v.convert_values
+      end
+    end
+    self
+  end
+end
 require 'json'
+def save
+  $js.global[:localStorage].setItem("save", savecode)
+end
+def load
+  load_savecode($js.global[:localStorage].getItem("save").to_s)
+end
 def savecode
-  JSON.generate({"r" => $resources, "s" => $settings, "u" => $upgrades}).bytes.map{_1.to_s(16).rjust(2, "0").join}
+  JSON.generate({"r" => $resources, "s" => $settings, "u" => $upgrades, "t" => Time.now.to_i}).bytes.map{_1.to_s(16).rjust(2, "0")}.join
 end
 def load_savecode(savecode)
-  s = JSON.parse(savecode.chars.each_slice(2).map{_1.to_i(16).chr}.join.force_encoding("utf-8"))
-  $resources = s["r"]
-  $settings = s["s"]
-  $upgrades = s["u"]
+  s = JSON.parse(savecode.chars.each_slice(2).map{_1.join.to_i(16).chr}.join.force_encoding("utf-8"))
+  $resources = s["r"].convert_values
+  $settings = s["s"].convert_values
+  $upgrades = s["u"].convert_values
+  $prev_time = Time.at(s["t"])
 end
 $js.global[:document].getElementById("bulkPeople").addEventListener("click", ->(e){
   case $settings["humanBulk"]
@@ -249,16 +303,16 @@ $js.global[:document].getElementById("bulkPeople").addEventListener("click", ->(
 #"
 $js.global[:document].getElementById("buyHuman").addEventListener("click", ->(e){buy("human",$settings["humanBulk"])})
 $js.global[:document].getElementById("upgradeHuman").addEventListener("click", ->(e){buy("upgrade_human",$settings["humanBulk"])})
-$js.global[:document].getElementById("ascendHuman").addEventListener("click", ->(e){buy("ascend_human")})
+$js.global[:document].getElementById("sacrificeHuman").addEventListener("click", ->(e){buy("sacrifice_human")})
 $js.global[:document].getElementById("Infinite").addEventListener("click", ->(e){infinite})
 def infinite
   $resources["IP"] ||= ValueSystem.new(0)
   $resources["IP"] += get_infinity_points
   $settings["unlocked"]["Infinity"] = true
   {"people" => ValueSystem.new(1), "money" => ValueSystem.new(0), "Total people" => ValueSystem.new(1)}.each{|k, v| $resources[k] = v}
-  {"humanUpgrade" => 0, "buyPeople" => 0, "ascendHuman" => 0}.each{|k, v| $upgrades[k] = v}
+  {"humanUpgrade" => 0, "buyPeople" => 0, "sacrificeHuman" => 0}.each{|k, v| $upgrades[k] = v}
 end
-
+$js.global[:document].getElementById("Save").addEventListener("click", ->(e){save})
 def price(value, bulk=1, auto=false)
   bulk = bulk(value, bulk, auto)
   case value
@@ -266,8 +320,8 @@ def price(value, bulk=1, auto=false)
     return (ValueSystem.new(1.2) ** bulk - 1) * ValueSystem.new(10 * 6) * ValueSystem.new(1.2) ** ($upgrades["buyPeople"] - 1)
   when "upgrade_human"
     return (ValueSystem.new(2) ** bulk - 1) * ValueSystem.new(300 * 2) * ValueSystem.new(2) ** ($upgrades["humanUpgrade"] - 1)
-  when "ascend_human"
-    return (($upgrades["ascendHuman"] + bulk) * (($upgrades["ascendHuman"] + bulk - 1) * 5 + 49)) - (($upgrades["ascendHuman"]) * (($upgrades["ascendHuman"] - 1) * 5 + 49))
+  when "sacrifice_human"
+    return (($upgrades["sacrificeHuman"] + bulk) * (($upgrades["sacrificeHuman"] + bulk - 1) * 5 + 49)) - (($upgrades["sacrificeHuman"]) * (($upgrades["sacrificeHuman"] - 1) * 5 + 49))
   end
 end
 def bulk(value, bulk="max", auto=false)
@@ -282,7 +336,7 @@ def bulk(value, bulk="max", auto=false)
       else
         g = bulk
       end
-      g = [g, ((($upgrades["ascendHuman"] + 1) * ($upgrades["ascendHuman"] * 5 + 49)) - $upgrades["buyPeople"])].min if !auto || !$settings["autoBuy"]["ascend_human"]
+      g = [g, ((($upgrades["sacrificeHuman"] + 1) * ($upgrades["sacrificeHuman"] * 5 + 49)) - $upgrades["buyPeople"])].min if !auto || !$settings["autoBuy"]["sacrifice_human"]
       g
   when "upgrade_human"
       return bulk if bulk != "max"
@@ -291,12 +345,12 @@ def bulk(value, bulk="max", auto=false)
           log10(ValueSystem.new(2))).floor,
         1
       ].max
-  when "ascend_human"
-    [(((ValueSystem.new($upgrades["ascendHuman"] * 10 + 44) ** 2 + $resources["people"] * 20) ** 0.5 - ($upgrades["ascendHuman"] * 10 + 44)) / 10).to_f.floor, 1].max
+  when "sacrifice_human"
+    [(((ValueSystem.new($upgrades["sacrificeHuman"] * 10 + 44) ** 2 + $resources["people"] * 20) ** 0.5 - ($upgrades["sacrificeHuman"] * 10 + 44)) / 10).to_f.floor, 1].max
   end
 end
 def get_infinity_points
-  (($resources["money"] / ValueSystem.new(2) ** 1024) ** (1 / 308)).logpow_softcap(log10(2) * 1024, 0.9)
+  (($resources["money"] / ValueSystem.new(2) ** 1024) ** (1.0 / 308)).logpow_softcap(log10(2) * 1024, 0.9)
 end
 def buy(value, bulk=1, auto=false)
   bulk = bulk(value, bulk, auto)
@@ -315,42 +369,45 @@ def buy(value, bulk=1, auto=false)
       $resources["money"] -= price
       $upgrades["humanUpgrade"] += bulk
     end
-  when "ascend_human"
+  when "sacrifice_human"
     price = price(value, bulk, auto)
-    if $upgrades["buyPeople"] >= (($upgrades["ascendHuman"]) * ($upgrades["ascendHuman"] * 5 + 44)) + price
+    if $upgrades["buyPeople"] >= (($upgrades["sacrificeHuman"]) * ($upgrades["sacrificeHuman"] * 5 + 44)) + price
       $resources["people"] -= price
-      $upgrades["ascendHuman"] += bulk
+      $upgrades["sacrificeHuman"] += bulk
       $resources["Total people"] += bulk
     end
   end
 end
 $prev_time = Time.now
+$save_timestamp = Time.now
 def tick
+  time_skip = (Time.now - $prev_time)
+  $prev_time += time_skip
+
   $js.global[:document].getElementById("counters")[:innerHTML] = $resources.map{|k,v|k + " = " + v.to_s}.join("<br>")
   $js.global[:document].getElementById("gamespeed")[:innerHTML] = ValueSystem.new(10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)).to_s + "x Game Speed"
 
   profit = $resources["people"]
   profit *= $resources["Total people"] ** ValueSystem.new($upgrades["humanUpgrade"] ** 0.8505 * 0.2).logpow_softcap(2, 0.9)
-  profit *= 100 ** $upgrades["ascendHuman"]
+  profit *= ValueSystem.new(100) ** $upgrades["sacrificeHuman"]
   profit = profit.logpow_softcap(log10(2) * 1024, 0.9)
-  profit *= 10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)
-  $resources["money"] += profit * (Time.now - $prev_time)
-  $resources["money"] = [$resources["money"], ValueSystem.new(2) ** 1024].min if !$settings["breakInfinty"]
+  profit *= ValueSystem.new(10) ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0)
+  $resources["money"] += profit * time_skip
+  $resources["money"] = [$resources["money"], ValueSystem.new(2) ** 1024].min if !$settings["breakInfinity"]
+  $resources["Playtime"] += 10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0) * time_skip
+
   
-  $resources["Playtime"] += 10 ** ($js.global[:document].getElementById("timeSpeed")[:value].to_i / 10.0) * (Time.now - $prev_time)
-  $prev_time = Time.now
-  
-  if (($upgrades["ascendHuman"] + 1) * ($upgrades["ascendHuman"] * 5 + 49)) <= $upgrades["buyPeople"]
+  if (($upgrades["sacrificeHuman"] + 1) * ($upgrades["sacrificeHuman"] * 5 + 49)) <= $upgrades["buyPeople"]
     $js.global[:document].getElementById("buyHuman")[:value] = "You cant buy Human now"
     $js.global[:document].getElementById("buyHuman")[:style][:backgroundColor] = "#A34040"
-    $js.global[:document].getElementById("ascendHuman")[:style][:backgroundColor] = "#50B750"
+    $js.global[:document].getElementById("sacrificeHuman")[:style][:backgroundColor] = "#50B750"
     $js.global[:document].getElementById("buyHuman")[:hidden] = true
-    $js.global[:document].getElementById("ascendHuman")[:hidden] = false
-    $js.global[:document].getElementById("ascendHuman")[:value] = "Ascend Human: Multiply People Profit by: x#{ValueSystem.new(100) ** $upgrades["ascendHuman"]} => x#{ValueSystem.new(100) ** ($upgrades["ascendHuman"] + 1)}"
+    $js.global[:document].getElementById("sacrificeHuman")[:hidden] = false
+    $js.global[:document].getElementById("sacrificeHuman")[:value] = "Sacrifice People: Multiply People Profit by: x#{ValueSystem.new(100) ** $upgrades["sacrificeHuman"]} => x#{ValueSystem.new(100) ** ($upgrades["sacrificeHuman"] + 1)}"
   else
-    $js.global[:document].getElementById("ascendHuman")[:style][:backgroundColor] = "#A34040"
+    $js.global[:document].getElementById("sacrificeHuman")[:style][:backgroundColor] = "#A34040"
     $js.global[:document].getElementById("buyHuman")[:hidden] = false
-    $js.global[:document].getElementById("ascendHuman")[:hidden] = true
+    $js.global[:document].getElementById("sacrificeHuman")[:hidden] = true
     price = price("human",$settings["humanBulk"])
     bulk = ($settings["humanBulk"] == "max") ? bulk("human") : $settings["humanBulk"]
     $js.global[:document].getElementById("buyHuman")[:value] = "Buy Human#{(bulk > 1) ? " x#{bulk}" : ""} $#{price}"
@@ -371,7 +428,7 @@ def tick
   end
   
   if $resources["money"] >= ValueSystem.new(2) ** 1024
-    $js.global[:document].getElementById("Human")[:hidden] = !$settings["breakInfinty"]
+    $js.global[:document].getElementById("Human")[:hidden] = !$settings["breakInfinity"]
     $js.global[:document].getElementById("Infinite")[:hidden] = false
     $js.global[:document].getElementById("Infinite")[:value] = "Infinite for #{get_infinity_points} IP! All previous resources will get resetted"
     $js.global[:document].getElementById("Infinite")[:style][:backgroundColor] = "#50B750"
@@ -383,12 +440,18 @@ def tick
   if $settings["unlocked"]["Infinity"]
     
   end
+  
+  if $save_timestamp + 10 < Time.now
+    $save_timestamp = Time.now
+    save
+  end
 
   recall
 end
 def recall
   $js.global.setTimeout(->{tick}, 16)
 end
+load if $js.global[:localStorage].getItem("save").to_s != "null"
 tick
 $js.global[:document].getElementById("loading")[:hidden] = true
 </script>
